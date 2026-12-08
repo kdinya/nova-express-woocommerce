@@ -11,6 +11,8 @@ jQuery(function ($) {
 	var statuses = JSON.parse($app.attr('data-statuses') || '{}');
 	var orderStatuses = JSON.parse($app.attr('data-order-statuses') || '{}');
 	var rules = JSON.parse($app.attr('data-rules') || '[]');
+	var conditionOps = JSON.parse($app.attr('data-condition-ops') || '{}');
+	var valuelessOps = { empty: true, not_empty: true };
 
 	var actionTemplates = {
 		add_note: '#nvx-action-note-template',
@@ -229,9 +231,11 @@ jQuery(function ($) {
 			? '\n\n⚠️ Після кодування URL > 2000 символів — MacroDroid може обрізати.'
 			: '';
 		// Читабельний прев'ю: саме текст змінних, не percent-encoding.
+		var extraLines = customFieldsPreviewLines($block);
 		var readable =
 			'n_p_sms = ' + previewText + '\n' +
-			'n_p_number = ' + params.n_p_number + '\n\n' +
+			'n_p_number = ' + params.n_p_number + '\n' +
+			(extraLines.length ? extraLines.join('\n') + '\n' : '') + '\n' +
 			'→ у URL піде як query: ?n_p_sms=…&n_p_number=…' + warn;
 		$block.find('[data-sms-preview]').text(readable);
 		$block.data('nvx-last-params', params);
@@ -266,13 +270,107 @@ jQuery(function ($) {
 			}
 		});
 		var keys = Object.keys(params);
-		var lines = keys.map(function (k) { return k + ' = ' + params[k]; });
-		var note = keys.length ? lines.join('\n') : '(не вибрано жодного поля)';
+		var lines = keys.map(function (k) { return k + ' = ' + params[k]; }).concat(customFieldsPreviewLines($block));
+		var note = lines.length ? lines.join('\n') : '(не вибрано жодного поля)';
 		var warn = buildQueryUrl(baseWebhookUrl($block), params).length > 2000
 			? '\n\n⚠️ Після кодування URL > 2000 символів — скоротіть набір полів.'
 			: '';
 		$block.find('[data-data-preview]').text(note + '\n\n→ у URL піде як query: ?n_p_…=…' + warn);
 		$block.data('nvx-last-params', params);
+	}
+
+	function parseJsonList(raw) {
+		if (Array.isArray(raw)) {
+			return raw;
+		}
+		if (typeof raw === 'string' && raw.trim().charAt(0) === '[') {
+			try {
+				var arr = JSON.parse(raw);
+				return Array.isArray(arr) ? arr : [];
+			} catch (e) {
+				return [];
+			}
+		}
+		return [];
+	}
+
+	function addCustomFieldRow($block, row) {
+		row = row || {};
+		var $row = $('<div class="nvx-kv-row nvx-custom-field-row"></div>');
+		var $name = $('<input type="text" class="nvx-cf-name" placeholder="Назва параметра (напр. ukr_ttn)">').val(row.name || '');
+		var $key = $('<input type="text" class="nvx-cf-key" list="nvx-field-keys" placeholder="Ключ поля (напр. _ukrposhta_ttn)">').val(row.key || '');
+		var $del = $('<button type="button" class="nvx-icon-btn nvx-kv-delete" title="Видалити">✕</button>');
+		$del.on('click', function () {
+			$row.remove();
+			refreshWebhookPreview($block);
+		});
+		$row.append($name, $key, $del);
+		$block.find('.nvx-custom-fields-list').append($row);
+	}
+
+	function addConditionRow($block, row) {
+		row = row || {};
+		var $row = $('<div class="nvx-kv-row nvx-condition-row"></div>');
+		var $field = $('<input type="text" class="nvx-cond-field" list="nvx-field-keys" placeholder="Ключ поля (напр. _ukrposhta_ttn)">').val(row.field || '');
+		var $op = $('<select class="nvx-cond-op"></select>');
+		$.each(conditionOps, function (k, label) {
+			$op.append($('<option>', { value: k, text: label }));
+		});
+		$op.val(row.op && conditionOps[row.op] ? row.op : 'not_empty');
+		var $val = $('<input type="text" class="nvx-cond-value" placeholder="Значення">').val(row.value || '');
+		var $del = $('<button type="button" class="nvx-icon-btn nvx-kv-delete" title="Видалити">✕</button>');
+		function syncVal() {
+			$val.css('visibility', valuelessOps[$op.val()] ? 'hidden' : 'visible');
+		}
+		$op.on('change', syncVal);
+		$del.on('click', function () {
+			$row.remove();
+			syncConditionsLogicVisibility($block);
+		});
+		$row.append($field, $op, $val, $del);
+		$block.find('.nvx-conditions-list').append($row);
+		syncVal();
+		syncConditionsLogicVisibility($block);
+	}
+
+	function syncConditionsLogicVisibility($block) {
+		$block.find('.nvx-conditions-logic').prop('hidden', $block.find('.nvx-condition-row').length < 2);
+	}
+
+	function collectCustomFields($block) {
+		var out = [];
+		$block.find('.nvx-custom-field-row').each(function () {
+			var key = ($(this).find('.nvx-cf-key').val() || '').trim();
+			var name = ($(this).find('.nvx-cf-name').val() || '').trim();
+			if (key) {
+				out.push({ name: name, key: key });
+			}
+		});
+		return out;
+	}
+
+	function collectConditions($block) {
+		var out = [];
+		$block.find('.nvx-condition-row').each(function () {
+			var field = ($(this).find('.nvx-cond-field').val() || '').trim();
+			var op = $(this).find('.nvx-cond-op').val() || 'not_empty';
+			if (field) {
+				out.push({ field: field, op: op, value: valuelessOps[op] ? '' : ($(this).find('.nvx-cond-value').val() || '') });
+			}
+		});
+		return out;
+	}
+
+	function refreshWebhookPreview($block) {
+		var m = $block.find('.nvx-action-field[data-key="payload_mode"]').val() || 'data';
+		if (m === 'sms') { updateSmsUi($block); } else { updateDataPreview($block); }
+	}
+
+	function customFieldsPreviewLines($block) {
+		return collectCustomFields($block).map(function (f) {
+			var name = f.name || f.key.replace(/^meta:/, '');
+			return name + ' = ‹значення ' + f.key + '›';
+		});
 	}
 
 	function bindWebhookBlock($block, values) {
@@ -351,6 +449,32 @@ jQuery(function ($) {
 			$block.find('.nvx-sms-template').val(values.sms_template);
 		}
 
+		// Додаткові поля + умови відправки
+		parseJsonList(values.custom_fields).forEach(function (r) { addCustomFieldRow($block, r); });
+		parseJsonList(values.conditions).forEach(function (r) { addConditionRow($block, r); });
+		var logic = String(values.conditions_logic || 'and') === 'or' ? 'or' : 'and';
+		var uidLogic = 'nvx_cl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+		$block.find('.nvx-conditions-logic-radio').attr('name', uidLogic).each(function () {
+			this.checked = (String(this.value) === logic);
+		});
+		$block.find('.nvx-action-field[data-key="conditions_logic"]').val(logic);
+		$block.on('change', '.nvx-conditions-logic-radio', function () {
+			$block.find('.nvx-action-field[data-key="conditions_logic"]').val($block.find('.nvx-conditions-logic-radio:checked').val() || 'and');
+		});
+		syncConditionsLogicVisibility($block);
+		$block.find('.nvx-custom-field-add').on('click', function (e) {
+			e.preventDefault();
+			addCustomFieldRow($block, {});
+			refreshWebhookPreview($block);
+		});
+		$block.find('.nvx-condition-add').on('click', function (e) {
+			e.preventDefault();
+			addConditionRow($block, {});
+		});
+		$block.on('input change', '.nvx-cf-name, .nvx-cf-key', function () {
+			refreshWebhookPreview($block);
+		});
+
 		syncModePanels();
 
 		$block.on('change', '.nvx-payload-mode-radio', syncModePanels);
@@ -384,16 +508,16 @@ jQuery(function ($) {
 				// Спрацьовує для обох груп радіо-кнопок у чіпах: payload-mode
 				// (Дані/SMS) і delivery-method (GET/POST) — визначаємо, який саме
 				// input лежить у цій мітці, а не жорстко прив'язуємось до одного класу.
-				var $radio = $lab.find('.nvx-payload-mode-radio, .nvx-delivery-method-radio');
+				var $radio = $lab.find('.nvx-payload-mode-radio, .nvx-delivery-method-radio, .nvx-conditions-logic-radio');
 				$lab.toggleClass('is-active', $radio.is(':checked'));
 			});
 		}
 		syncModeChips();
-		$block.on('change', '.nvx-payload-mode-radio, .nvx-delivery-method-radio', function () {
+		$block.on('change', '.nvx-payload-mode-radio, .nvx-delivery-method-radio, .nvx-conditions-logic-radio', function () {
 			syncModeChips();
 		});
 		$block.on('click', '.nvx-mode-chip', function (e) {
-			var $radio = $(this).find('.nvx-payload-mode-radio, .nvx-delivery-method-radio');
+			var $radio = $(this).find('.nvx-payload-mode-radio, .nvx-delivery-method-radio, .nvx-conditions-logic-radio');
 			if ($radio.length && !$radio.prop('checked')) {
 				$radio.prop('checked', true).trigger('change');
 			}
@@ -412,8 +536,14 @@ jQuery(function ($) {
 			var data = {
 				webhook_url: url,
 				payload_mode: mode,
-				delivery_method: delivery
+				delivery_method: delivery,
+				// Поточні налаштування блоку — сервер будує з них РЕАЛЬНИЙ запит
+				// на справжньому замовленні тим самим кодом, що й бойова дія.
+				action_config: JSON.stringify(collectActionFromBlock($block)),
+				order_ref: ($block.find('.nvx-webhook-test-order-input').val() || '').trim()
 			};
+			var $sentBox = $block.find('.nvx-webhook-test-sent-box');
+			$sentBox.prop('hidden', true);
 			if (mode === 'sms') {
 				updateSmsUi($block);
 				var p = $block.data('nvx-last-params') || {};
@@ -437,10 +567,19 @@ jQuery(function ($) {
 					} else {
 						NvxCore.setStatus($st, (res && res.data && res.data.message) || 'Помилка', 'error');
 					}
+					if (res && res.data && res.data.sent) {
+						$block.find('.nvx-webhook-test-sent').text(res.data.sent);
+						$sentBox.prop('hidden', false);
+					}
 				})
 				.fail(function (xhr) {
-					var msg = (xhr.responseJSON && xhr.responseJSON.data && xhr.responseJSON.data.message) || ('HTTP ' + (xhr.status || '?'));
+					var d = xhr.responseJSON && xhr.responseJSON.data;
+					var msg = (d && d.message) || ('HTTP ' + (xhr.status || '?'));
 					NvxCore.setStatus($st, msg, 'error');
+					if (d && d.sent) {
+						$block.find('.nvx-webhook-test-sent').text(d.sent);
+						$sentBox.prop('hidden', false);
+					}
 				})
 				.always(function () {
 					$btn.prop('disabled', false);
@@ -501,7 +640,7 @@ jQuery(function ($) {
 
 		// Текстові поля (url, sms, email…) — без службових ключів
 		$.each(values, function (key, val) {
-			if (key === 'fields' || key === 'include_structured' || key === 'type' || key === 'payload_mode') {
+			if (key === 'fields' || key === 'include_structured' || key === 'type' || key === 'payload_mode' || key === 'custom_fields' || key === 'conditions') {
 				return;
 			}
 			var $el = $block.find('.nvx-action-field[data-key="' + key + '"]');
@@ -646,39 +785,45 @@ jQuery(function ($) {
 		$('#nvx-rules-list').append($rule);
 	}
 
+	function collectActionFromBlock($block) {
+		var action = { type: $block.data('type') };
+
+		$block.find('.nvx-action-field').each(function () {
+			var key = $(this).data('key');
+			if (!key) return;
+			action[key] = $(this).val();
+		});
+
+		$block.find('.nvx-action-check[data-key]').each(function () {
+			action[$(this).data('key')] = $(this).is(':checked') ? '1' : '0';
+		});
+
+		if (action.type === 'send_webhook') {
+			syncWebhookFieldsHidden($block);
+			var fieldsRaw = $block.find('.nvx-action-field[data-key="fields"]').val() || '[]';
+			try {
+				action.fields = JSON.parse(fieldsRaw);
+			} catch (e) {
+				action.fields = [];
+			}
+			var pm = $block.find('.nvx-action-field[data-key="payload_mode"]').val()
+				|| $block.find('.nvx-payload-mode-radio:checked').val()
+				|| 'data';
+			action.payload_mode = (pm === 'sms') ? 'sms' : 'data';
+			action.include_structured = $block.find('.nvx-action-check[data-key="include_structured"]').is(':checked') ? '1' : '0';
+			action.sms_template = $block.find('.nvx-sms-template').val() || '';
+			action.custom_fields = collectCustomFields($block);
+			action.conditions = collectConditions($block);
+			action.conditions_logic = $block.find('.nvx-conditions-logic-radio:checked').val() === 'or' ? 'or' : 'and';
+		}
+
+		return action;
+	}
+
 	function collectActions($rule) {
 		var actions = [];
 		$rule.find('.nvx-action-block').each(function () {
-			var $block = $(this);
-			var action = { type: $block.data('type') };
-
-			$block.find('.nvx-action-field').each(function () {
-				var key = $(this).data('key');
-				if (!key) return;
-				action[key] = $(this).val();
-			});
-
-			$block.find('.nvx-action-check[data-key]').each(function () {
-				action[$(this).data('key')] = $(this).is(':checked') ? '1' : '0';
-			});
-
-			if (action.type === 'send_webhook') {
-				syncWebhookFieldsHidden($block);
-				var fieldsRaw = $block.find('.nvx-action-field[data-key="fields"]').val() || '[]';
-				try {
-					action.fields = JSON.parse(fieldsRaw);
-				} catch (e) {
-					action.fields = [];
-				}
-				var pm = $block.find('.nvx-action-field[data-key="payload_mode"]').val()
-					|| $block.find('.nvx-payload-mode-radio:checked').val()
-					|| 'data';
-				action.payload_mode = (pm === 'sms') ? 'sms' : 'data';
-				action.include_structured = $block.find('.nvx-action-check[data-key="include_structured"]').is(':checked') ? '1' : '0';
-				action.sms_template = $block.find('.nvx-sms-template').val() || '';
-			}
-
-			actions.push(action);
+			actions.push(collectActionFromBlock($(this)));
 		});
 		return actions;
 	}

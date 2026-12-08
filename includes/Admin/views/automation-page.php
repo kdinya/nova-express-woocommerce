@@ -9,12 +9,55 @@
  */
 defined( 'ABSPATH' ) || exit;
 $rule_kind = isset( $rule_kind ) && 'order' === $rule_kind ? 'order' : 'ttn';
+
+// Підказки ключів для «Додаткові поля» / «Умови відправки»: n_p_*, стандартні
+// поля WooCommerce і мета-ключі, що реально зустрічаються в останніх замовленнях.
+$nvx_field_keys = array_keys(
+	class_exists( '\NovaExpress\Automation\Action\SendWebhookAction' )
+		? \NovaExpress\Automation\Action\SendWebhookAction::available_flat_fields()
+		: array()
+);
+$nvx_field_keys = array_merge(
+	$nvx_field_keys,
+	array( 'billing_first_name', 'billing_last_name', 'billing_phone', 'billing_email', 'billing_city', 'billing_address_1', 'billing_postcode', 'shipping_city', 'shipping_address_1', 'shipping_postcode', 'customer_note', 'payment_method', 'payment_method_title', 'shipping_method', 'status', 'total' )
+);
+if ( function_exists( 'wc_get_orders' ) ) {
+	$nvx_recent_orders = wc_get_orders(
+		array(
+			'limit'   => 20,
+			'orderby' => 'date',
+			'order'   => 'DESC',
+			'type'    => 'shop_order',
+		)
+	);
+	foreach ( (array) $nvx_recent_orders as $nvx_o ) {
+		if ( ! is_object( $nvx_o ) || ! method_exists( $nvx_o, 'get_meta_data' ) ) {
+			continue;
+		}
+		foreach ( $nvx_o->get_meta_data() as $nvx_m ) {
+			$nvx_k = isset( $nvx_m->key ) ? (string) $nvx_m->key : '';
+			if ( '' !== $nvx_k && 0 !== strpos( $nvx_k, '_wc_' ) && 0 !== strpos( $nvx_k, '_edit_' ) ) {
+				$nvx_field_keys[] = $nvx_k;
+			}
+		}
+	}
+}
+$nvx_field_keys = array_values( array_unique( $nvx_field_keys ) );
+$nvx_condition_ops = class_exists( '\NovaExpress\Automation\OrderFieldConditions' )
+	? \NovaExpress\Automation\OrderFieldConditions::operators()
+	: array();
 ?>
 <div class="nvx-wrap" id="nvx-automation-app"
 	data-rule-kind="<?php echo esc_attr( $rule_kind ); ?>"
 	data-statuses="<?php echo esc_attr( wp_json_encode( $statuses ) ); ?>"
 	data-order-statuses="<?php echo esc_attr( wp_json_encode( $order_statuses ) ); ?>"
-	data-rules="<?php echo esc_attr( wp_json_encode( $rules ) ); ?>">
+	data-rules="<?php echo esc_attr( wp_json_encode( $rules ) ); ?>"
+	data-condition-ops="<?php echo esc_attr( wp_json_encode( $nvx_condition_ops ) ); ?>">
+<datalist id="nvx-field-keys">
+	<?php foreach ( $nvx_field_keys as $nvx_k ) : ?>
+		<option value="<?php echo esc_attr( $nvx_k ); ?>"></option>
+	<?php endforeach; ?>
+</datalist>
 
 <style id="nvx-auto-layout-css">
 #nvx-automation-app .nvx-auto-layout{
@@ -103,6 +146,7 @@ $rule_kind = isset( $rule_kind ) && 'order' === $rule_kind ? 'order' : 'ttn';
 							$nvx_result_labels = array(
 								'ok'    => __( 'Успішно', 'wc-nova-express' ),
 								'error' => __( 'Помилка', 'wc-nova-express' ),
+								'skipped' => 'Пропущено (умови)',
 							);
 							?>
 							<?php foreach ( $recent_log as $entry ) : ?>
@@ -116,7 +160,7 @@ $rule_kind = isset( $rule_kind ) && 'order' === $rule_kind ? 'order' : 'ttn';
 									<td><?php echo esc_html( $entry['waybill_number'] ); ?></td>
 									<td><?php echo esc_html( $nvx_action_type_labels[ $entry['action_type'] ] ?? $entry['action_type'] ); ?></td>
 									<td>
-										<span class="nvx-badge nvx-badge--<?php echo 'ok' === $entry['result'] ? 'success' : 'error'; ?>">
+										<span class="nvx-badge nvx-badge--<?php echo 'ok' === $entry['result'] ? 'success' : ( 'skipped' === $entry['result'] ? 'info' : 'error' ); ?>">
 											<?php echo esc_html( $nvx_result_labels[ $entry['result'] ] ?? $entry['result'] ); ?>
 										</span>
 										<?php if ( ! empty( $entry['message'] ) ) : ?>
@@ -389,9 +433,48 @@ $rule_kind = isset( $rule_kind ) && 'order' === $rule_kind ? 'order' : 'ttn';
 				</div>
 			</div>
 
+			<div class="nvx-webhook-extra">
+				<div class="nvx-webhook-fields__head">
+					<span><?php esc_html_e( 'Додаткові поля (свої)', 'wc-nova-express' ); ?></span>
+					<span class="nvx-webhook-fields__actions">
+						<button type="button" class="nvx-link-btn nvx-custom-field-add"><?php esc_html_e( '+ Додати поле', 'wc-nova-express' ); ?></button>
+					</span>
+				</div>
+				<p class="nvx-card__hint"><?php esc_html_e( 'Передаються додатково до вибраних вище (в обох режимах, і для SMS теж). «Ключ поля» — мета-поле замовлення (напр. _ukrposhta_ttn), стандартне поле WooCommerce (billing_phone, shipping_city, customer_note, payment_method…) або ключ n_p_*. «Назва параметра» — під якою назвою воно піде у вебхук; порожньо = як ключ.', 'wc-nova-express' ); ?></p>
+				<div class="nvx-kv-list nvx-custom-fields-list"></div>
+
+				<div class="nvx-webhook-fields__head">
+					<span><?php esc_html_e( 'Умови відправки', 'wc-nova-express' ); ?></span>
+					<span class="nvx-webhook-fields__actions">
+						<button type="button" class="nvx-link-btn nvx-condition-add"><?php esc_html_e( '+ Додати умову', 'wc-nova-express' ); ?></button>
+					</span>
+				</div>
+				<p class="nvx-card__hint"><?php esc_html_e( 'Без умов вебхук надсилається завжди. З умовами — лише коли вони виконуються для замовлення (порівняння без урахування регістру). Напр.: _ukrposhta_ttn «не порожнє».', 'wc-nova-express' ); ?></p>
+				<input type="hidden" class="nvx-action-field" data-key="conditions_logic" value="and" />
+				<div class="nvx-payload-mode nvx-conditions-logic" hidden>
+					<label class="nvx-mode-chip">
+						<input type="radio" class="nvx-conditions-logic-radio" value="and" checked />
+						<span><?php esc_html_e( 'Усі умови (І)', 'wc-nova-express' ); ?></span>
+					</label>
+					<label class="nvx-mode-chip">
+						<input type="radio" class="nvx-conditions-logic-radio" value="or" />
+						<span><?php esc_html_e( 'Хоча б одна (АБО)', 'wc-nova-express' ); ?></span>
+					</label>
+				</div>
+				<div class="nvx-kv-list nvx-conditions-list"></div>
+			</div>
+
 			<div class="nvx-webhook-test-row">
+				<label class="nvx-field nvx-webhook-test-order">
+					<input type="text" class="nvx-webhook-test-order-input" placeholder="<?php esc_attr_e( '№ замовлення (порожньо = останнє)', 'wc-nova-express' ); ?>" />
+				</label>
 				<button type="button" class="nvx-btn nvx-btn--ghost nvx-webhook-test"><?php esc_html_e( '▶ Тест вебхука', 'wc-nova-express' ); ?></button>
 				<span class="nvx-inline-status nvx-webhook-test-status"></span>
+			</div>
+			<p class="nvx-card__hint"><?php esc_html_e( 'Тест бере поточні (навіть ще не збережені) налаштування цього блоку й реальні дані вказаного замовлення та надсилає рівно той запит, який піде в роботі. Нижче показано, що саме відправлено.', 'wc-nova-express' ); ?></p>
+			<div class="nvx-sms-preview nvx-webhook-test-sent-box" hidden>
+				<div class="nvx-sms-preview__label"><?php esc_html_e( 'Що відправлено в тесті:', 'wc-nova-express' ); ?></div>
+				<pre class="nvx-sms-preview__body nvx-webhook-test-sent"></pre>
 			</div>
 		</div>
 	</template>

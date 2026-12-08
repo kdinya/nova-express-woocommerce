@@ -39,79 +39,24 @@ class SendWebhookAction implements ActionInterface {
 	}
 
 	public function run( \WC_Order $order, array $config, array $status_event ): array {
-		$url = ! empty( $config['webhook_url'] ) ? trim( $config['webhook_url'] ) : '';
-
-		if ( '' === $url && class_exists( Settings::class ) ) {
-			$settings = Settings::get_all();
-			$url      = (string) ( $settings['webhook_url'] ?? '' );
+		// Умови відправки (порожньо = завжди відправляти).
+		$check = $this->check_conditions( $order, $config, $status_event );
+		if ( ! $check['pass'] ) {
+			return array(
+				'result'  => 'skipped',
+				'message' => 'Умови не виконані, вебхук не надіслано: ' . implode( '; ', $check['details'] ),
+			);
 		}
 
-		if ( '' === $url || ! wp_http_validate_url( $url ) ) {
+		$request = $this->prepare_request( $order, $config, $status_event );
+		if ( ! empty( $request['error'] ) ) {
 			return array(
 				'result'  => 'error',
-				'message' => __( 'Некоректний або відсутній URL вебхука.', 'wc-nova-express' ),
+				'message' => $request['error'],
 			);
 		}
 
-		$mode = sanitize_key( (string) ( $config['payload_mode'] ?? 'data' ) );
-		if ( 'sms' !== $mode ) {
-			$mode = 'data';
-		}
-
-		// 'get' (за замовчуванням, зберігає поточну поведінку для вже
-		// налаштованих правил) — плоскі n_p_* як query-параметри, як і
-		// раніше (потрібно для MacroDroid та подібних інструментів, що
-		// вміють читати лише query string). 'post' — новий, явно обраний
-		// адміном варіант: повний payload (структурований блок + плоскі
-		// поля) єдиним JSON POST — рекомендовано для звичайних вебхук-
-		// приймачів (Zapier/Make/n8n/власний сервер), оскільки не лишає
-		// персональні дані (ПІБ, телефон, email) в URL, який осідає в
-		// логах проксі/веб-серверів.
-		$delivery = sanitize_key( (string) ( $config['delivery_method'] ?? 'post' ) );
-		if ( ! in_array( $delivery, array( 'get', 'post' ), true ) ) {
-			$delivery = 'post';
-		}
-		// SMS-режим існує саме для MacroDroid-подібних тригерів на query
-		// string — це і є весь сенс режиму, тому лишається GET завжди.
-		if ( 'sms' === $mode ) {
-			$delivery = 'get';
-		}
-
-		if ( 'post' === $delivery ) {
-			$payload = $this->build_payload( $order, $status_event, $config );
-
-			// wp_safe_remote_post() (на відміну від wp_remote_post()) блокує
-			// запити на приватні/зарезервовані IP (localhost, 169.254.169.254,
-			// 10.x/172.16.x/192.168.x тощо) — захист від SSRF через URL
-			// вебхука, який адмін міг вставити з чужого/скомпрометованого джерела.
-			$response = wp_safe_remote_post(
-				$url,
-				array(
-					'timeout'     => 20,
-					'headers'     => array(
-						'Content-Type' => 'application/json',
-						'Accept'       => 'application/json, text/plain, */*',
-					),
-					'body'        => wp_json_encode( $payload ),
-					'redirection' => 3,
-				)
-			);
-		} else {
-			$params    = $this->build_query_params( $order, $status_event, $config, $mode );
-			$final_url = $this->append_query_params( $url, $params );
-
-			// MacroDroid (і подібні) читають змінні з query string — GET надійніший.
-			$response = wp_safe_remote_get(
-				$final_url,
-				array(
-					'timeout'     => 20,
-					'headers'     => array(
-						'Accept' => 'application/json, text/plain, */*',
-					),
-					'redirection' => 3,
-				)
-			);
-		}
+		$response = $this->send_request( $request );
 
 		if ( is_wp_error( $response ) ) {
 			return array(
@@ -136,6 +81,160 @@ class SendWebhookAction implements ActionInterface {
 	}
 
 	/**
+	 * Перевіряє умови відправки правила для конкретного замовлення/події.
+	 *
+	 * @return array{pass:bool, details:string[]}
+	 */
+	public function check_conditions( \WC_Order $order, array $config, array $status_event ): array {
+		$conditions = \NovaExpress\Automation\OrderFieldConditions::sanitize_conditions( $config['conditions'] ?? array() );
+		if ( empty( $conditions ) ) {
+			return array(
+				'pass'    => true,
+				'details' => array(),
+			);
+		}
+
+		return \NovaExpress\Automation\OrderFieldConditions::evaluate(
+			$conditions,
+			(string) ( $config['conditions_logic'] ?? 'and' ),
+			$order,
+			$this->flat_values( $order, $status_event )
+		);
+	}
+
+	/**
+	 * Готує запит рівно так, як його буде надіслано (використовується і бойовою
+	 * дією, і кнопкою «Тест вебхука» — щоб тест відправляв те саме).
+	 *
+	 * @return array{method?:string, url?:string, params?:array, body?:string|null, error?:string}
+	 */
+	public function prepare_request( \WC_Order $order, array $config, array $status_event ): array {
+		$url = ! empty( $config['webhook_url'] ) ? trim( (string) $config['webhook_url'] ) : '';
+
+		if ( '' === $url && class_exists( Settings::class ) ) {
+			$settings = Settings::get_all();
+			$url      = (string) ( $settings['webhook_url'] ?? '' );
+		}
+
+		if ( '' === $url || ! wp_http_validate_url( $url ) ) {
+			return array( 'error' => __( 'Некоректний або відсутній URL вебхука.', 'wc-nova-express' ) );
+		}
+
+		$mode = sanitize_key( (string) ( $config['payload_mode'] ?? 'data' ) );
+		if ( 'sms' !== $mode ) {
+			$mode = 'data';
+		}
+
+		// 'get' — за замовчуванням (так само, як показує і зберігає редактор
+		// правил): плоскі n_p_* як query-параметри (MacroDroid та подібні
+		// інструменти читають лише query string). 'post' — явно обраний адміном
+		// варіант: повний payload єдиним JSON POST (Zapier/Make/n8n/власний сервер).
+		$delivery = sanitize_key( (string) ( $config['delivery_method'] ?? 'get' ) );
+		if ( ! in_array( $delivery, array( 'get', 'post' ), true ) ) {
+			$delivery = 'get';
+		}
+		// SMS-режим існує саме для MacroDroid-подібних тригерів на query string.
+		if ( 'sms' === $mode ) {
+			$delivery = 'get';
+		}
+
+		if ( 'post' === $delivery ) {
+			$payload = $this->build_payload( $order, $status_event, $config );
+			return array(
+				'method' => 'post',
+				'url'    => $url,
+				'params' => $payload,
+				'body'   => (string) wp_json_encode( $payload ),
+			);
+		}
+
+		$params = $this->build_query_params( $order, $status_event, $config, $mode );
+		return array(
+			'method' => 'get',
+			'url'    => $this->append_query_params( $url, $params ),
+			'params' => $params,
+			'body'   => null,
+		);
+	}
+
+	/**
+	 * Надсилає підготовлений запит.
+	 *
+	 * @return array|\WP_Error
+	 */
+	public function send_request( array $request ) {
+		if ( 'post' === ( $request['method'] ?? '' ) ) {
+			// wp_safe_remote_post() блокує запити на приватні/зарезервовані IP
+			// (localhost, 169.254.169.254, 10.x/172.16.x/192.168.x) — захист від SSRF.
+			return wp_safe_remote_post(
+				(string) $request['url'],
+				array(
+					'timeout'     => 20,
+					'headers'     => array(
+						'Content-Type' => 'application/json',
+						'Accept'       => 'application/json, text/plain, */*',
+					),
+					'body'        => (string) ( $request['body'] ?? '{}' ),
+					'redirection' => 3,
+				)
+			);
+		}
+
+		// MacroDroid (і подібні) читають змінні з query string — GET надійніший.
+		return wp_safe_remote_get(
+			(string) $request['url'],
+			array(
+				'timeout'     => 20,
+				'headers'     => array(
+					'Accept' => 'application/json, text/plain, */*',
+				),
+				'redirection' => 3,
+			)
+		);
+	}
+
+	/**
+	 * Усі плоскі значення n_p_* поточної події (для умов).
+	 *
+	 * @return array<string,string>
+	 */
+	private function flat_values( \WC_Order $order, array $status_event ): array {
+		$values = $this->build_payload(
+			$order,
+			$status_event,
+			array(
+				'fields'             => array_keys( self::available_flat_fields() ),
+				'include_structured' => '0',
+			)
+		);
+		$out = array();
+		foreach ( $values as $k => $v ) {
+			if ( is_scalar( $v ) ) {
+				$out[ (string) $k ] = (string) $v;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Додаткові (власні) поля правила: назва параметра => значення.
+	 *
+	 * @return array<string,string>
+	 */
+	private function custom_field_values( \WC_Order $order, array $status_event, array $config ): array {
+		$fields = \NovaExpress\Automation\OrderFieldConditions::sanitize_custom_fields( $config['custom_fields'] ?? array() );
+		if ( empty( $fields ) ) {
+			return array();
+		}
+		$flat = $this->flat_values( $order, $status_event );
+		$out  = array();
+		foreach ( $fields as $field ) {
+			$out[ $field['name'] ] = \NovaExpress\Automation\OrderFieldConditions::resolve( $order, $field['key'], $flat );
+		}
+		return $out;
+	}
+
+	/**
 	 * Параметри для query string (лише скаляри).
 	 *
 	 * @return array<string,string>
@@ -147,9 +246,12 @@ class SendWebhookAction implements ActionInterface {
 			if ( class_exists( '\NovaExpress\Helpers\Formatting' ) ) {
 				$phone = \NovaExpress\Helpers\Formatting::normalize_phone( $phone );
 			}
-			return array(
-				'n_p_sms'    => $sms_text,
-				'n_p_number' => $phone,
+			return array_merge(
+				array(
+					'n_p_sms'    => $sms_text,
+					'n_p_number' => $phone,
+				),
+				$this->custom_field_values( $order, $status_event, $config )
 			);
 		}
 
@@ -336,6 +438,11 @@ class SendWebhookAction implements ActionInterface {
 			if ( array_key_exists( $key, $all_flat ) ) {
 				$payload[ $key ] = $all_flat[ $key ];
 			}
+		}
+
+		// --- Додаткові (власні) поля правила ---
+		foreach ( $this->custom_field_values( $order, $status_event, $config ) as $name => $value ) {
+			$payload[ $name ] = $value;
 		}
 
 		return $payload;

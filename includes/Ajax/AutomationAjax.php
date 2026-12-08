@@ -100,6 +100,15 @@ class AutomationAjax {
 			if ( isset( $action['sms_template'] ) ) {
 				$clean['sms_template'] = sanitize_textarea_field( $action['sms_template'] );
 			}
+			if ( isset( $action['custom_fields'] ) ) {
+				$clean['custom_fields'] = \NovaExpress\Automation\OrderFieldConditions::sanitize_custom_fields( $action['custom_fields'] );
+			}
+			if ( isset( $action['conditions'] ) ) {
+				$clean['conditions'] = \NovaExpress\Automation\OrderFieldConditions::sanitize_conditions( $action['conditions'] );
+			}
+			if ( isset( $action['conditions_logic'] ) ) {
+				$clean['conditions_logic'] = \NovaExpress\Automation\OrderFieldConditions::sanitize_logic( $action['conditions_logic'] );
+			}
 
 			// Email.
 			if ( isset( $action['email_to'] ) ) {
@@ -225,6 +234,15 @@ class AutomationAjax {
 	public function test_webhook(): void {
 		$this->guard();
 
+		// Основний шлях: тест будує запит з ПОТОЧНИХ (навіть ще не збережених)
+		// налаштувань блоку на реальному замовленні тим самим кодом, що й бойова
+		// дія — тобто відправляється саме те, що вписано в правилі.
+		$raw_action = isset( $_POST['action_config'] ) ? wp_unslash( $_POST['action_config'] ) : '';
+		if ( is_string( $raw_action ) && '' !== trim( $raw_action ) ) {
+			$this->test_webhook_with_order( $raw_action );
+			return;
+		}
+
 		$url = isset( $_POST['webhook_url'] ) ? esc_url_raw( wp_unslash( $_POST['webhook_url'] ) ) : '';
 		if ( '' === $url || ! wp_http_validate_url( $url ) ) {
 			if ( class_exists( '\NovaExpress\Admin\Settings' ) ) {
@@ -329,6 +347,186 @@ class AutomationAjax {
 				'url'     => $final_url,
 			)
 		);
+	}
+
+	/**
+	 * Тест вебхука на реальному замовленні з поточними налаштуваннями блоку.
+	 */
+	private function test_webhook_with_order( string $raw_action ): void {
+		$decoded = json_decode( $raw_action, true );
+		if ( ! is_array( $decoded ) ) {
+			wp_send_json_error( array( 'message' => 'Некоректні налаштування вебхука.' ), 400 );
+			return;
+		}
+
+		$config = array(
+			'webhook_url'        => isset( $decoded['webhook_url'] ) ? esc_url_raw( (string) $decoded['webhook_url'] ) : '',
+			'payload_mode'       => ( 'sms' === sanitize_key( (string) ( $decoded['payload_mode'] ?? '' ) ) ) ? 'sms' : 'data',
+			'delivery_method'    => ( 'post' === sanitize_key( (string) ( $decoded['delivery_method'] ?? '' ) ) ) ? 'post' : 'get',
+			'include_structured' => ( '1' === (string) ( $decoded['include_structured'] ?? '1' ) ) ? '1' : '0',
+			'fields'             => $this->sanitize_fields( $decoded['fields'] ?? array() ),
+			'sms_template'       => sanitize_textarea_field( (string) ( $decoded['sms_template'] ?? '' ) ),
+			'custom_fields'      => \NovaExpress\Automation\OrderFieldConditions::sanitize_custom_fields( $decoded['custom_fields'] ?? array() ),
+			'conditions'         => \NovaExpress\Automation\OrderFieldConditions::sanitize_conditions( $decoded['conditions'] ?? array() ),
+			'conditions_logic'   => \NovaExpress\Automation\OrderFieldConditions::sanitize_logic( $decoded['conditions_logic'] ?? 'and' ),
+		);
+
+		$order_ref = isset( $_POST['order_ref'] ) ? sanitize_text_field( wp_unslash( $_POST['order_ref'] ) ) : '';
+		$order     = $this->find_test_order( $order_ref );
+		if ( ! $order instanceof \WC_Order ) {
+			wp_send_json_error(
+				array(
+					'message' => '' !== $order_ref
+						? sprintf( 'Замовлення №%s не знайдено.', $order_ref )
+						: 'На сайті ще немає жодного замовлення для тесту.',
+				),
+				404
+			);
+			return;
+		}
+
+		$status_event = $this->test_status_event( $order );
+		$action       = new \NovaExpress\Automation\Action\SendWebhookAction();
+		$check        = $action->check_conditions( $order, $config, $status_event );
+		$request      = $action->prepare_request( $order, $config, $status_event );
+
+		if ( ! empty( $request['error'] ) ) {
+			wp_send_json_error( array( 'message' => $request['error'] ), 400 );
+			return;
+		}
+
+		$sent = $this->describe_sent( $request );
+		$cond = '';
+		if ( ! empty( $check['details'] ) ) {
+			$cond = $check['pass']
+				? 'Умови виконані — у роботі вебхук буде надіслано.'
+				: 'Умови НЕ виконані — у роботі вебхук для цього замовлення НЕ буде надіслано (тест надіслано примусово).';
+			$sent .= "\n\nУмови:\n" . implode( "\n", $check['details'] );
+		}
+
+		$response = $action->send_request( $request );
+		$prefix   = sprintf( 'Замовлення №%s · %s', $order->get_order_number(), strtoupper( (string) $request['method'] ) );
+
+		if ( is_wp_error( $response ) ) {
+			wp_send_json_error(
+				array(
+					'message' => $prefix . ' · ' . $response->get_error_message(),
+					'sent'    => $sent,
+				),
+				500
+			);
+			return;
+		}
+
+		$code = (int) wp_remote_retrieve_response_code( $response );
+		if ( $code < 200 || $code >= 300 ) {
+			wp_send_json_error(
+				array(
+					'message' => sprintf( '%s · HTTP %d: %s', $prefix, $code, mb_substr( (string) wp_remote_retrieve_body( $response ), 0, 300 ) ),
+					'code'    => $code,
+					'sent'    => $sent,
+				),
+				400
+			);
+			return;
+		}
+
+		wp_send_json_success(
+			array(
+				'message' => trim( sprintf( '%s · HTTP %d OK. %s', $prefix, $code, $cond ) ),
+				'code'    => $code,
+				'sent'    => $sent,
+			)
+		);
+	}
+
+	/**
+	 * Замовлення для тесту: за номером/ID, або останнє.
+	 */
+	private function find_test_order( string $order_ref ) {
+		$order_ref = trim( ltrim( $order_ref, '#№ ' ) );
+
+		if ( '' === $order_ref ) {
+			$orders = wc_get_orders(
+				array(
+					'limit'   => 1,
+					'orderby' => 'date',
+					'order'   => 'DESC',
+					'type'    => 'shop_order',
+				)
+			);
+			return $orders[0] ?? null;
+		}
+
+		if ( ctype_digit( $order_ref ) ) {
+			$order = wc_get_order( (int) $order_ref );
+			if ( $order instanceof \WC_Order ) {
+				return $order;
+			}
+		}
+
+		// Кастомні номери замовлень (плагіни послідовної нумерації).
+		$orders = wc_get_orders(
+			array(
+				'limit'      => 1,
+				'type'       => 'shop_order',
+				'meta_query' => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+					array(
+						'key'   => '_order_number',
+						'value' => $order_ref,
+					),
+				),
+			)
+		);
+		return $orders[0] ?? null;
+	}
+
+	/**
+	 * Подія для тесту: остання ТТН замовлення та її поточний статус.
+	 */
+	private function test_status_event( \WC_Order $order ): array {
+		$waybill = (string) $order->get_meta( '_nvx_waybill_number' );
+		$code    = '';
+		$text    = '';
+
+		if ( class_exists( '\NovaExpress\Ttn\TtnRepository' ) ) {
+			try {
+				$row = ( new \NovaExpress\Ttn\TtnRepository() )->find_active_for_order( $order->get_id() );
+				if ( is_array( $row ) ) {
+					$waybill = (string) ( $row['waybill_number'] ?: $waybill );
+					$code    = (string) ( $row['carrier_status_code'] ?? '' );
+					$text    = (string) ( $row['carrier_status_text'] ?? '' );
+				}
+			} catch ( \Throwable $e ) {
+				// Тест не повинен падати через локальну базу ТТН.
+				unset( $e );
+			}
+		}
+
+		return array(
+			'waybill_number'       => $waybill,
+			'status_code'          => $code,
+			'status_text'          => $text,
+			'previous_status_code' => '',
+			'is_delivered'         => false,
+			'event'                => 'test',
+		);
+	}
+
+	/**
+	 * Читабельний опис того, що реально відправлено.
+	 */
+	private function describe_sent( array $request ): string {
+		if ( 'post' === ( $request['method'] ?? '' ) ) {
+			$pretty = wp_json_encode( $request['params'] ?? array(), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+			return 'POST ' . $request['url'] . "\n" . $pretty;
+		}
+
+		$lines = array( 'GET ' . strtok( (string) $request['url'], '?' ) );
+		foreach ( (array) ( $request['params'] ?? array() ) as $k => $v ) {
+			$lines[] = $k . ' = ' . $v;
+		}
+		return implode( "\n", $lines );
 	}
 
 	public function test_email(): void {

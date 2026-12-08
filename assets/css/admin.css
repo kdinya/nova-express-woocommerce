@@ -824,6 +824,28 @@
 	display:flex; align-items:flex-end; gap:12px; flex-wrap:wrap;
 	margin-top:14px; padding-top:12px; border-top:1px dashed var(--nvx-border,#e2e8f0);
 }
+/* Вебхук: додаткові поля та умови відправки */
+.nvx-webhook-extra{ margin-top:12px; }
+.nvx-kv-list{ display:flex; flex-direction:column; gap:8px; margin-bottom:10px; }
+.nvx-kv-list:empty{ display:none; }
+.nvx-kv-row{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.nvx-kv-row input[type=text],
+.nvx-kv-row select{
+	flex:1 1 160px; min-width:140px;
+	border:1.5px solid var(--nvx-border); border-radius:10px; padding:8px 12px;
+	font-size:13px; background:#fbfcff; transition:.15s border-color;
+}
+.nvx-kv-row select{ flex:0 1 170px; }
+.nvx-kv-row input:focus,
+.nvx-kv-row select:focus{ outline:none; border-color:var(--nvx-primary); background:#fff; box-shadow:none; }
+.nvx-kv-row .nvx-kv-delete{ flex:0 0 auto; }
+.nvx-conditions-logic{ margin:0 0 8px; }
+.nvx-conditions-logic[hidden]{ display:none; }
+.nvx-webhook-test-order{ margin-bottom:0 !important; max-width:260px; min-width:200px; flex:1; }
+.nvx-webhook-test-sent-box{ margin-top:10px; }
+.nvx-webhook-test-sent-box[hidden]{ display:none; }
+.nvx-webhook-test-sent{ white-space:pre-wrap; word-break:break-all; max-height:320px; overflow:auto; }
+
 .nvx-email-test-to-field{
 	margin-bottom:0 !important;
 	max-width:320px;

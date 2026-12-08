@@ -70,7 +70,9 @@ class Assets {
 		}
 
 		if ( $is_automation_page ) {
-			wp_enqueue_script( 'nvx-admin-automation', NVX_PLUGIN_URL . 'assets/js/admin-automation.js', array( 'nvx-admin-core' ), NVX_VERSION, true );
+			$automation_file = NVX_PLUGIN_DIR . 'assets/js/admin-automation.js';
+			$automation_ver  = file_exists( $automation_file ) ? (string) filemtime( $automation_file ) : NVX_VERSION;
+			wp_enqueue_script( 'nvx-admin-automation', NVX_PLUGIN_URL . 'assets/js/admin-automation.js', array( 'nvx-admin-core' ), $automation_ver, true );
 		}
 
 		
