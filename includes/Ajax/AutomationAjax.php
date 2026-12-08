@@ -269,6 +269,7 @@ class AutomationAjax {
 		if ( 'sms' === $mode ) {
 			$params['n_p_sms']    = isset( $_POST['n_p_sms'] ) ? sanitize_textarea_field( wp_unslash( $_POST['n_p_sms'] ) ) : ( isset( $_POST['sms'] ) ? sanitize_textarea_field( wp_unslash( $_POST['sms'] ) ) : 'Nova Express test SMS' );
 			$params['n_p_number'] = isset( $_POST['n_p_number'] ) ? sanitize_text_field( wp_unslash( $_POST['n_p_number'] ) ) : ( isset( $_POST['phone'] ) ? sanitize_text_field( wp_unslash( $_POST['phone'] ) ) : '380991112233' );
+			$params['n_p_name']   = isset( $_POST['n_p_name'] ) ? sanitize_text_field( wp_unslash( $_POST['n_p_name'] ) ) : 'Петренко Іван';
 		} else {
 			$raw = isset( $_POST['payload'] ) ? wp_unslash( $_POST['payload'] ) : '{}';
 			$decoded = json_decode( $raw, true );

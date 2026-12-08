@@ -235,6 +235,17 @@ class SendWebhookAction implements ActionInterface {
 	}
 
 	/**
+	 * ПІБ отримувача («Прізвище Ім'я»): спершу доставка, далі білінг.
+	 * Єдине джерело для n_p_name у всіх режимах вебхука.
+	 */
+	public static function recipient_name( \WC_Order $order ): string {
+		return trim(
+			( $order->get_shipping_last_name() ?: $order->get_billing_last_name() ) . ' ' .
+			( $order->get_shipping_first_name() ?: $order->get_billing_first_name() )
+		);
+	}
+
+	/**
 	 * Параметри для query string (лише скаляри).
 	 *
 	 * @return array<string,string>
@@ -250,6 +261,7 @@ class SendWebhookAction implements ActionInterface {
 				array(
 					'n_p_sms'    => $sms_text,
 					'n_p_number' => $phone,
+					'n_p_name'   => self::recipient_name( $order ),
 				),
 				$this->custom_field_values( $order, $status_event, $config )
 			);
@@ -295,10 +307,7 @@ class SendWebhookAction implements ActionInterface {
 		$prev_code    = (string) ( $status_event['previous_status_code'] ?? '' );
 		$event_type   = (string) ( $status_event['event'] ?? 'status_changed' );
 
-		$recipient_name = trim(
-			( $order->get_shipping_last_name() ?: $order->get_billing_last_name() ) . ' ' .
-			( $order->get_shipping_first_name() ?: $order->get_billing_first_name() )
-		);
+		$recipient_name = self::recipient_name( $order );
 		$recipient_phone = (string) ( $order->get_billing_phone() ?: $order->get_meta( '_nvx_phone' ) );
 		$sender_phone    = (string) ( $settings['sender_phone'] ?? '' );
 

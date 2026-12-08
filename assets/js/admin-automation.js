@@ -225,7 +225,8 @@ jQuery(function ($) {
 		$block.find('[data-count]').text(len + ' симв. ≈ ' + segments + ' SMS');
 		var params = {
 			n_p_sms: previewText,
-			n_p_number: '380991112233'
+			n_p_number: '380991112233',
+			n_p_name: 'Петренко Іван'
 		};
 		var warn = (buildQueryUrl(baseWebhookUrl($block), params).length > 2000)
 			? '\n\n⚠️ Після кодування URL > 2000 символів — MacroDroid може обрізати.'
@@ -235,8 +236,9 @@ jQuery(function ($) {
 		var readable =
 			'n_p_sms = ' + previewText + '\n' +
 			'n_p_number = ' + params.n_p_number + '\n' +
+			'n_p_name = ' + params.n_p_name + '\n' +
 			(extraLines.length ? extraLines.join('\n') + '\n' : '') + '\n' +
-			'→ у URL піде як query: ?n_p_sms=…&n_p_number=…' + warn;
+			'→ у URL піде як query: ?n_p_sms=…&n_p_number=…&n_p_name=…' + warn;
 		$block.find('[data-sms-preview]').text(readable);
 		$block.data('nvx-last-params', params);
 	}
@@ -549,6 +551,7 @@ jQuery(function ($) {
 				var p = $block.data('nvx-last-params') || {};
 				data.n_p_sms = p.n_p_sms || $block.find('.nvx-sms-template').val() || 'Nova Express test SMS';
 				data.n_p_number = p.n_p_number || '380991112233';
+				data.n_p_name = p.n_p_name || 'Петренко Іван';
 			} else {
 				updateDataPreview($block);
 				data.payload = JSON.stringify($block.data('nvx-last-params') || {

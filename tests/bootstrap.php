@@ -346,3 +346,26 @@ if ( ! function_exists( 'sanitize_text_field' ) ) {
         return trim( strip_tags( (string) $str ) );
     }
 }
+
+// Mocks for webhook request building tests
+if ( ! function_exists( 'wp_http_validate_url' ) ) {
+    function wp_http_validate_url( $url ) {
+        return filter_var( $url, FILTER_VALIDATE_URL ) ? $url : false;
+    }
+}
+if ( ! function_exists( 'wp_parse_args' ) ) {
+    function wp_parse_args( $args, $defaults = array() ) {
+        return array_merge( (array) $defaults, is_array( $args ) ? $args : array() );
+    }
+}
+if ( ! function_exists( 'wp_json_encode' ) ) {
+    function wp_json_encode( $data, $options = 0, $depth = 512 ) {
+        return json_encode( $data, $options, $depth );
+    }
+}
+if ( ! function_exists( 'add_query_arg' ) ) {
+    function add_query_arg( $params, $url ) {
+        $sep = ( false === strpos( $url, '?' ) ) ? '?' : '&';
+        return $url . $sep . http_build_query( $params, '', '&', PHP_QUERY_RFC3986 );
+    }
+}
