@@ -151,7 +151,11 @@ class Settings {
 		$posted_api_key = sanitize_text_field( wp_unslash( $_POST['api_key'] ?? '' ) );
 		$api_key        = '' !== $posted_api_key ? $posted_api_key : ( $previous['api_key'] ?? '' );
 
-		$settings = array(
+		// Форма «Налаштування» містить лише свої поля. Тому беремо всі вже збережені
+		// значення ($previous) і перезаписуємо тільки поля цієї форми — інакше
+		// збереження стирало налаштування шаблону етикетки (усі «Показувати…» ставали
+		// «ні» → порожня етикетка) та колір інтерфейсу з вкладки «Зовнішній вигляд».
+		$settings = array_merge( $previous, array(
 			'api_key'                 => $api_key,
 			'sender_city_ref'         => sanitize_text_field( wp_unslash( $_POST['sender_city_ref'] ?? '' ) ),
 			'sender_city_name'        => sanitize_text_field( wp_unslash( $_POST['sender_city_name'] ?? '' ) ),
@@ -168,8 +172,8 @@ class Settings {
 			// а не затираємо його порожнім рядком.
 			'sender_warehouse_ref'    => '' !== $posted_warehouse_ref ? $posted_warehouse_ref : $previous['sender_warehouse_ref'],
 			'sender_warehouse_label'  => '' !== $posted_warehouse_ref ? $posted_warehouse_label : $previous['sender_warehouse_label'],
-			'sender_street_ref'       => sanitize_text_field( wp_unslash( $_POST['sender_street_ref'] ?? '' ) ),
-			'sender_building'         => sanitize_text_field( wp_unslash( $_POST['sender_building'] ?? '' ) ),
+			'sender_street_ref'       => isset( $_POST['sender_street_ref'] ) ? sanitize_text_field( wp_unslash( $_POST['sender_street_ref'] ) ) : $previous['sender_street_ref'], // поля немає у формі — не стираємо
+			'sender_building'         => isset( $_POST['sender_building'] ) ? sanitize_text_field( wp_unslash( $_POST['sender_building'] ) ) : $previous['sender_building'], // поля немає у формі — не стираємо
 			'sender_phone'            => sanitize_text_field( wp_unslash( $_POST['sender_phone'] ?? '' ) ),
 			'polling_interval'        => max( 5, (int) ( $_POST['polling_interval'] ?? 30 ) ),
 			'webhook_url'             => esc_url_raw( wp_unslash( $_POST['webhook_url'] ?? '' ) ),
@@ -180,22 +184,7 @@ class Settings {
 			'additional_info_contains' => sanitize_text_field( wp_unslash( $_POST['additional_info_contains'] ?? '' ) ),
 			'enable_phone_mask'        => ! empty( $_POST['enable_phone_mask'] ) ? 'yes' : 'no',
 			'wipe_data_on_uninstall'  => ! empty( $_POST['wipe_data_on_uninstall'] ) ? 'yes' : 'no',
-			'label_width'             => max( 40, min( 300, (int) ( $_POST['label_width'] ?? 100 ) ) ),
-			'label_height'            => max( 30, min( 400, (int) ( $_POST['label_height'] ?? 150 ) ) ),
-			'label_margin_top'        => max( 0, min( 50, (int) ( $_POST['label_margin_top'] ?? 8 ) ) ),
-			'label_margin_sides'      => max( 0, min( 50, (int) ( $_POST['label_margin_sides'] ?? 6 ) ) ),
-			'label_font_size'         => in_array( $_POST['label_font_size'] ?? '', array( 'small', 'medium', 'large' ), true ) ? $_POST['label_font_size'] : 'medium',
-			'label_align'             => in_array( $_POST['label_align'] ?? '', array( 'center', 'left' ), true ) ? $_POST['label_align'] : 'center',
-			'label_show_barcode'      => ! empty( $_POST['label_show_barcode'] ) ? 'yes' : 'no',
-			'label_show_ttn'          => ! empty( $_POST['label_show_ttn'] ) ? 'yes' : 'no',
-			'label_show_recipient_name' => ! empty( $_POST['label_show_recipient_name'] ) ? 'yes' : 'no',
-			'label_show_recipient_phone'=> ! empty( $_POST['label_show_recipient_phone'] ) ? 'yes' : 'no',
-			'label_show_recipient_address' => ! empty( $_POST['label_show_recipient_address'] ) ? 'yes' : 'no',
-			'label_show_order_number' => ! empty( $_POST['label_show_order_number'] ) ? 'yes' : 'no',
-			'label_show_order_items'  => ! empty( $_POST['label_show_order_items'] ) ? 'yes' : 'no',
-			'label_show_order_total'  => ! empty( $_POST['label_show_order_total'] ) ? 'yes' : 'no',
-			'label_custom_note'       => sanitize_text_field( wp_unslash( $_POST['label_custom_note'] ?? '' ) ),
-		);
+		) );
 
 		$sender_error = '';
 

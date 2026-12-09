@@ -69,4 +69,33 @@ class LabelPrintTest extends TestCase {
 		$this->assertStringContainsString( '20450189416569', $html );
 		$this->assertStringContainsString( '</html>', $html );
 	}
+
+	public function test_custom_label_respects_template_flags(): void {
+		$GLOBALS['_mock_wp_options']['nvx_settings'] = array(
+			'label_show_ttn'            => 'no',
+			'label_show_barcode'        => 'no',
+			'label_show_recipient_name' => 'no',
+			'label_custom_note'         => 'Обережно, скло',
+		);
+		try {
+			$html = $this->label_print()->build_html_label(
+				array( 'id' => 1, 'order_id' => 1001, 'waybill_number' => '20450189416569' ),
+				new \WC_Order( '180,00 грн.', 1001 )
+			);
+		} finally {
+			unset( $GLOBALS['_mock_wp_options']['nvx_settings'] );
+		}
+		$this->assertStringNotContainsString( '<div class="ttn">', $html );
+		$this->assertStringNotContainsString( '<svg', $html );
+		$this->assertStringNotContainsString( 'Шевченко Тарас', $html );
+		$this->assertStringContainsString( 'Обережно, скло', $html );
+	}
+
+	public function test_default_template_shows_core_label_data(): void {
+		unset( $GLOBALS['_mock_wp_options']['nvx_settings'] );
+		$tpl = \NovaExpress\Admin\Settings::get_label_template();
+		foreach ( array( 'show_barcode', 'show_ttn', 'show_recipient_name', 'show_recipient_phone', 'show_recipient_address', 'show_order_number' ) as $flag ) {
+			$this->assertTrue( $tpl[ $flag ], "За замовчуванням {$flag} має бути увімкнено" );
+		}
+	}
 }

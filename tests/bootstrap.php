@@ -393,3 +393,44 @@ if ( ! function_exists( 'esc_html__' ) ) {
         return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' );
     }
 }
+
+// Mocks for admin form handlers (Settings::save*). wp_safe_redirect throws so tests never hit exit.
+if ( ! class_exists( 'NVX_Test_Redirect' ) ) {
+    class NVX_Test_Redirect extends \RuntimeException {}
+}
+if ( ! function_exists( 'current_user_can' ) ) {
+    function current_user_can( $cap ) { return true; }
+}
+if ( ! function_exists( 'check_admin_referer' ) ) {
+    function check_admin_referer( $action = -1, $query_arg = '_wpnonce' ) { return 1; }
+}
+if ( ! function_exists( 'wp_unslash' ) ) {
+    function wp_unslash( $value ) { return is_array( $value ) ? array_map( 'wp_unslash', $value ) : stripslashes( (string) $value ); }
+}
+if ( ! function_exists( 'esc_url_raw' ) ) {
+    function esc_url_raw( $url ) { return (string) $url; }
+}
+if ( ! function_exists( 'sanitize_textarea_field' ) ) {
+    function sanitize_textarea_field( $str ) { return trim( strip_tags( (string) $str ) ); }
+}
+if ( ! function_exists( 'sanitize_hex_color' ) ) {
+    function sanitize_hex_color( $color ) { return preg_match( '/^#([A-Fa-f0-9]{3}){1,2}$/', (string) $color ) ? $color : null; }
+}
+if ( ! function_exists( 'admin_url' ) ) {
+    function admin_url( $path = '' ) { return 'https://example.com/wp-admin/' . $path; }
+}
+if ( ! function_exists( 'wp_safe_redirect' ) ) {
+    function wp_safe_redirect( $location, $status = 302 ) { throw new NVX_Test_Redirect( (string) $location ); }
+}
+if ( ! function_exists( 'wp_die' ) ) {
+    function wp_die( $message = '' ) { throw new \RuntimeException( 'wp_die: ' . $message ); }
+}
+if ( ! function_exists( 'wp_next_scheduled' ) ) {
+    function wp_next_scheduled( $hook ) { return false; }
+}
+if ( ! function_exists( 'wp_unschedule_event' ) ) {
+    function wp_unschedule_event( $timestamp, $hook ) { return true; }
+}
+if ( ! function_exists( 'wp_schedule_event' ) ) {
+    function wp_schedule_event( $timestamp, $recurrence, $hook ) { return true; }
+}
