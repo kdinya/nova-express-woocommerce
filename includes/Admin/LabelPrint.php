@@ -71,9 +71,59 @@ class LabelPrint {
 			return;
 		}
 
-		$order = ! empty( $row['order_id'] ) ? wc_get_order( (int) $row['order_id'] ) : ( $order_id ? wc_get_order( $order_id ) : null );
+		$lookup_id = ! empty( $row['order_id'] ) ? (int) $row['order_id'] : $order_id;
+		$order     = $lookup_id ? wc_get_order( $lookup_id ) : null;
+		// wc_get_order() повертає false для видаленого/відсутнього замовлення —
+		// раніше це давало TypeError і порожню сторінку замість етикетки.
+		if ( ! ( $order instanceof \WC_Order ) ) {
+			$order = null;
+		}
 
-		$this->output_html_label( $row, $order );
+		// Етикетку спершу повністю збираємо в буфер: якщо під час збирання
+		// станеться помилка, адмін побачить її текст, а не порожній екран
+		// (раніше помилка посеред <style> ховала і сторінку, і повідомлення).
+		$base_level = ob_get_level();
+		try {
+			$html = $this->build_html_label( $row, $order );
+		} catch ( \Throwable $e ) {
+			// Відкидаємо недозібраний HTML, щоб повідомлення не опинилось усередині <style>.
+			while ( ob_get_level() > $base_level ) {
+				ob_end_clean();
+			}
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			error_log( 'Nova Express label print error: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine() );
+			wp_die(
+				esc_html(
+					sprintf(
+						/* translators: %s: error message */
+						__( 'Не вдалося сформувати етикетку: %s', 'wc-nova-express' ),
+						$e->getMessage() . ' (' . basename( $e->getFile() ) . ':' . $e->getLine() . ')'
+					)
+				),
+				esc_html__( 'Друк етикетки', 'wc-nova-express' ),
+				array( 'back_link' => true )
+			);
+		}
+
+		// Прибираємо сторонні буфери виводу; буфер стиснення zlib/gzip не чіпаємо,
+		// щоб не лишити заголовок Content-Encoding без стиснутого тіла (порожній екран).
+		$levels = ob_get_level();
+		for ( $i = 0; $i < $levels; $i++ ) {
+			$status = ob_get_status();
+			$name   = is_array( $status ) && isset( $status['name'] ) ? (string) $status['name'] : '';
+			if ( in_array( $name, array( 'ob_gzhandler', 'zlib output compression' ), true ) ) {
+				break;
+			}
+			if ( ! @ob_end_clean() ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				break;
+			}
+		}
+		if ( ! headers_sent() ) {
+			nocache_headers();
+			header( 'Content-Type: text/html; charset=utf-8' );
+		}
+		echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- зібрано з екранованих значень.
+		exit;
 	}
 
 	/**
@@ -172,7 +222,10 @@ class LabelPrint {
 		exit;
 	}
 
-	private function output_html_label( array $row, ?\WC_Order $order ): void {
+	/**
+	 * Збирає HTML користувацької етикетки (без виводу).
+	 */
+	public function build_html_label( array $row, ?\WC_Order $order ): string {
 		$tpl = Settings::get_label_template();
 
 		$number = (string) $row['waybill_number'];
@@ -241,11 +294,7 @@ class LabelPrint {
 		$ttn_size = ! empty( $tpl['ttn_font_size'] ) ? ( (int) $tpl['ttn_font_size'] . 'pt' ) : $sizes['ttn'];
 		$item_spacing = max( 0, (int) ( $tpl['item_spacing'] ?? 2 ) );
 
-		while ( ob_get_level() > 0 ) {
-			ob_end_clean();
-		}
-		nocache_headers();
-		header( 'Content-Type: text/html; charset=utf-8' );
+		ob_start();
 		?>
 <!DOCTYPE html>
 <html lang="uk">
@@ -431,7 +480,7 @@ class LabelPrint {
 </body>
 </html>
 		<?php
-		exit;
+		return (string) ob_get_clean();
 	}
 
 	public static function url( int $ttn_id, int $order_id, string $format = 'custom' ): string {

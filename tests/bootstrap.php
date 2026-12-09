@@ -179,6 +179,8 @@ if ( ! class_exists( 'WC_Order' ) ) {
         public function get_billing_phone() { return $this->billing_phone; }
         public function get_shipping_first_name() { return $this->billing_first_name; }
         public function get_shipping_last_name() { return $this->billing_last_name; }
+        public function get_shipping_phone() { return ''; }
+        public function get_shipping_address_1() { return ''; }
         public function get_shipping_city() { return $this->shipping_city; }
         public function get_item_count() { return $this->item_count; }
         public function get_items() { return array(); }
@@ -367,5 +369,27 @@ if ( ! function_exists( 'add_query_arg' ) ) {
     function add_query_arg( $params, $url ) {
         $sep = ( false === strpos( $url, '?' ) ) ? '?' : '&';
         return $url . $sep . http_build_query( $params, '', '&', PHP_QUERY_RFC3986 );
+    }
+}
+
+// Mocks for custom label rendering tests
+if ( ! function_exists( 'esc_attr' ) ) {
+    function esc_attr( $text ) {
+        return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' );
+    }
+}
+if ( ! function_exists( 'wp_kses_post' ) ) {
+    function wp_kses_post( $text ) {
+        return (string) $text;
+    }
+}
+if ( ! function_exists( 'wc_price' ) ) {
+    function wc_price( $price, $args = array() ) {
+        return number_format( (float) $price, 2, ',', ' ' ) . ' грн';
+    }
+}
+if ( ! function_exists( 'esc_html__' ) ) {
+    function esc_html__( $text, $domain = 'default' ) {
+        return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' );
     }
 }

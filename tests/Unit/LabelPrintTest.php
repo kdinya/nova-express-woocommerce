@@ -43,4 +43,30 @@ class LabelPrintTest extends TestCase {
 		$this->assertSame( '', LabelPrint::get_np_print_url( 'np_100x100', '', 'key' ) );
 		$this->assertSame( '', LabelPrint::get_np_print_url( 'np_100x100', '20450189416569', '' ) );
 	}
+
+	private function label_print(): LabelPrint {
+		$ref  = new \ReflectionClass( LabelPrint::class );
+		return $ref->newInstanceWithoutConstructor();
+	}
+
+	public function test_custom_label_renders_complete_html_with_order(): void {
+		$html = $this->label_print()->build_html_label(
+			array( 'id' => 1, 'order_id' => 1001, 'waybill_number' => '20450189416569' ),
+			new \WC_Order( '180,00 грн.', 1001 )
+		);
+		$this->assertStringStartsWith( '<!DOCTYPE html>', $html );
+		$this->assertStringContainsString( '20450189416569', $html );
+		$this->assertStringContainsString( '<svg', $html );
+		$this->assertStringContainsString( 'Шевченко Тарас', $html );
+		$this->assertStringContainsString( '</html>', $html );
+	}
+
+	public function test_custom_label_renders_without_order(): void {
+		$html = $this->label_print()->build_html_label(
+			array( 'id' => 1, 'order_id' => 0, 'waybill_number' => '20450189416569' ),
+			null
+		);
+		$this->assertStringContainsString( '20450189416569', $html );
+		$this->assertStringContainsString( '</html>', $html );
+	}
 }
