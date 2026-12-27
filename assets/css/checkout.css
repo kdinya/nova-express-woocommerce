@@ -178,3 +178,32 @@ input.nvx-phone-input--invalid {
 	border-color: #c62828 !important;
 	box-shadow: 0 0 0 2px rgba(198, 40, 40, 0.15) !important;
 }
+
+/* Помилки оформлення: підсвічування полів і дубль тексту біля кнопки */
+.nvx-field-invalid input,
+.nvx-field-invalid select,
+.nvx-field-invalid .select2-selection {
+	border-color: #c62828 !important;
+	box-shadow: 0 0 0 2px rgba(198, 40, 40, 0.15) !important;
+}
+.nvx-field-invalid label {
+	color: #c62828 !important;
+}
+.nvx-place-order-errors {
+	margin: 0 0 12px !important;
+	padding: 10px 12px !important;
+	font-size: 14px !important;
+	line-height: 1.4 !important;
+	color: #c62828 !important;
+	background: #fdecea !important;
+	border-left: 3px solid #c62828 !important;
+	border-radius: 6px !important;
+}
+.nvx-place-order-errors ul {
+	margin: 0 !important;
+	padding: 0 0 0 18px !important;
+	list-style: disc !important;
+}
+.nvx-place-order-errors li + li {
+	margin-top: 4px !important;
+}

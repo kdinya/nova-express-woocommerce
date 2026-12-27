@@ -26,6 +26,7 @@ class AddressFields {
 		add_action( 'woocommerce_checkout_process', array( $this, 'validate_fields' ) );
 		add_filter( 'woocommerce_checkout_fields', array( $this, 'make_wc_address_optional' ), 1000 );
 		add_action( 'woocommerce_checkout_create_order', array( $this, 'persist_to_order' ), 10, 2 );
+		add_action( 'woocommerce_after_checkout_validation', array( $this, 'log_failed_checkout' ), 9999, 2 );
 
 		// Сумісність із блоковим чекаутом (Cart & Checkout Blocks): класичні
 		// хуки вище на ньому НЕ спрацьовують, тому поля реєструються окремо
@@ -210,8 +211,8 @@ class AddressFields {
 		$settings = \NovaExpress\Admin\Settings::get_all();
 		if ( "yes" === ( $settings["enable_phone_mask"] ?? "yes" ) && ! empty( $_POST["billing_phone"] ) ) {
 			$digits = preg_replace( "/\D+/", "", (string) $_POST["billing_phone"] );
-			if ( strlen( $digits ) !== 10 && strlen( $digits ) !== 12 ) {
-				wc_add_notice( __( "Будь ласка, вкажіть коректний номер телефону: +38 (0XX) XXX-XX-XX", "wc-nova-express" ), "error" );
+			if ( ! self::is_valid_ua_phone_digits( $digits ) ) {
+				wc_add_notice( __( "Будь ласка, вкажіть коректний номер телефону: +38 (0XX) XXX-XX-XX", "wc-nova-express" ), "error", array( 'id' => 'billing_phone' ) );
 			}
 		}
 		if ( ! $this->cart_has_nova_express() ) {
@@ -219,7 +220,7 @@ class AddressFields {
 		}
 
 		if ( empty( $_POST['nvx_city_ref'] ) ) {
-			wc_add_notice( __( 'Будь ласка, оберіть місто доставки Новою Поштою.', 'wc-nova-express' ), 'error' );
+			wc_add_notice( __( 'Будь ласка, оберіть місто доставки Новою Поштою.', 'wc-nova-express' ), 'error', array( 'id' => 'nvx_city_search' ) );
 		}
 
 		$service = sanitize_text_field( wp_unslash( $_POST['nvx_service_type'] ?? '' ) );
@@ -227,18 +228,18 @@ class AddressFields {
 		if ( TtnManager::SERVICE_WAREHOUSE_WAREHOUSE === $service && empty( $_POST['nvx_warehouse_ref'] ) ) {
 			$point_type = sanitize_text_field( wp_unslash( $_POST['nvx_point_type'] ?? 'warehouse' ) );
 			if ( 'postomat' === $point_type ) {
-				wc_add_notice( __( 'Будь ласка, оберіть поштомат.', 'wc-nova-express' ), 'error' );
+				wc_add_notice( __( 'Будь ласка, оберіть поштомат.', 'wc-nova-express' ), 'error', array( 'id' => 'nvx_warehouse_search' ) );
 			} else {
-				wc_add_notice( __( 'Будь ласка, оберіть відділення.', 'wc-nova-express' ), 'error' );
+				wc_add_notice( __( 'Будь ласка, оберіть відділення.', 'wc-nova-express' ), 'error', array( 'id' => 'nvx_warehouse_search' ) );
 			}
 		}
 
 		if ( TtnManager::SERVICE_DOORS_DOORS === $service ) {
 			if ( empty( $_POST['nvx_street_ref'] ) ) {
-				wc_add_notice( __( 'Будь ласка, оберіть вулицю зі списку підказок для кур\'єрської доставки.', 'wc-nova-express' ), 'error' );
+				wc_add_notice( __( 'Будь ласка, оберіть вулицю зі списку підказок для кур\'єрської доставки.', 'wc-nova-express' ), 'error', array( 'id' => 'nvx_street_search' ) );
 			}
 			if ( empty( $_POST['nvx_building_number'] ) ) {
-				wc_add_notice( __( 'Будь ласка, вкажіть номер будинку для кур\'єрської доставки.', 'wc-nova-express' ), 'error' );
+				wc_add_notice( __( 'Будь ласка, вкажіть номер будинку для кур\'єрської доставки.', 'wc-nova-express' ), 'error', array( 'id' => 'nvx_building_number' ) );
 			}
 		}
 	}
@@ -338,8 +339,22 @@ class AddressFields {
 		return $fields;
 	}
 
+	/**
+	 * Чи обрано Nova Express.
+	 *
+	 * Під час надсилання форми (оформлення замовлення або update_order_review)
+	 * WooCommerce викликає woocommerce_checkout_process і фільтр
+	 * woocommerce_checkout_fields РАНІШЕ, ніж записує нову доставку в сесію
+	 * (update_session). Тому спершу беремо доставку з самої форми
+	 * ($_POST['shipping_method']), а сесію — лише якщо форма її не передала.
+	 */
 	private function cart_has_nova_express(): bool {
-		if ( ! WC()->session ) {
+		$posted = self::posted_shipping_methods();
+		if ( null !== $posted ) {
+			return self::methods_include_nova_express( $posted );
+		}
+
+		if ( ! function_exists( 'WC' ) || ! WC()->session ) {
 			return false;
 		}
 
@@ -348,12 +363,113 @@ class AddressFields {
 			return false;
 		}
 
-		foreach ( $chosen as $method_id ) {
+		return self::methods_include_nova_express( $chosen );
+	}
+
+	/**
+	 * Доставка, передана формою чекауту, або null, якщо форма її не передавала.
+	 *
+	 * @return string[]|null
+	 */
+	public static function posted_shipping_methods(): ?array {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce перевіряє WooCommerce перед цими хуками.
+		if ( ! isset( $_POST['shipping_method'] ) ) {
+			return null;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$raw = wp_unslash( $_POST['shipping_method'] );
+		$raw = is_array( $raw ) ? $raw : array( $raw );
+
+		$methods = array();
+		foreach ( $raw as $value ) {
+			if ( is_scalar( $value ) ) {
+				$methods[] = sanitize_text_field( (string) $value );
+			}
+		}
+
+		return $methods;
+	}
+
+	/**
+	 * @param array $methods ID методів доставки (наприклад, "nova_express:5").
+	 */
+	public static function methods_include_nova_express( array $methods ): bool {
+		foreach ( $methods as $method_id ) {
 			if ( is_string( $method_id ) && 0 === strpos( $method_id, 'nova_express' ) ) {
 				return true;
 			}
 		}
 
 		return false;
+	}
+
+	/**
+	 * Український номер: 0XXXXXXXXX (10), 380XXXXXXXXX (12) або 80XXXXXXXXX (11).
+	 */
+	public static function is_valid_ua_phone_digits( string $digits ): bool {
+		$len = strlen( $digits );
+		if ( 10 === $len ) {
+			return true;
+		}
+		if ( 12 === $len ) {
+			return true;
+		}
+		return 11 === $len && 0 === strpos( $digits, '80' );
+	}
+
+	/**
+	 * Записує кожну невдалу спробу оформлення в журнал WooCommerce
+	 * (WooCommerce → Стан → Журнали, джерело nvx-checkout): час, телефон,
+	 * доставка, оплата й тексти помилок, які бачив покупець.
+	 *
+	 * @param array     $data   Дані форми після обробки WooCommerce.
+	 * @param \WP_Error $errors Помилки перевірки WooCommerce.
+	 */
+	public function log_failed_checkout( $data, $errors ): void {
+		if ( ! function_exists( 'wc_get_logger' ) ) {
+			return;
+		}
+
+		$messages = array();
+		if ( $errors instanceof \WP_Error ) {
+			foreach ( $errors->get_error_messages() as $message ) {
+				$messages[] = wp_strip_all_tags( (string) $message );
+			}
+		}
+		if ( function_exists( 'wc_get_notices' ) ) {
+			foreach ( (array) wc_get_notices( 'error' ) as $notice ) {
+				$text = is_array( $notice ) ? ( $notice['notice'] ?? '' ) : $notice;
+				$messages[] = wp_strip_all_tags( (string) $text );
+			}
+		}
+
+		$messages = array_values( array_unique( array_filter( $messages ) ) );
+		if ( empty( $messages ) ) {
+			return;
+		}
+
+		$data     = is_array( $data ) ? $data : array();
+		$shipping = $data['shipping_method'] ?? self::posted_shipping_methods();
+
+		$context = array(
+			'source'   => 'nvx-checkout',
+			'phone'    => (string) ( $data['billing_phone'] ?? '' ),
+			'name'     => trim( (string) ( $data['billing_first_name'] ?? '' ) . ' ' . (string) ( $data['billing_last_name'] ?? '' ) ),
+			'shipping' => is_array( $shipping ) ? implode( ',', $shipping ) : (string) $shipping,
+			'payment'  => (string) ( $data['payment_method'] ?? '' ),
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing
+			'nvx_city' => sanitize_text_field( wp_unslash( $_POST['nvx_city_name'] ?? '' ) ),
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing
+			'nvx_point' => sanitize_text_field( wp_unslash( $_POST['nvx_warehouse_label'] ?? '' ) ),
+			// "no" — форму надіслано без JavaScript (скрипт оформлення на сторінці не спрацював).
+			'ajax'     => function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ? 'yes' : 'no',
+			'errors'   => $messages,
+		);
+
+		wc_get_logger()->warning(
+			'Невдала спроба оформлення: ' . implode( ' | ', $messages ),
+			$context
+		);
 	}
 }

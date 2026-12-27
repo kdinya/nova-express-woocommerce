@@ -377,6 +377,10 @@ jQuery(function ($) {
 	function nvxPhoneDigits(val) {
 		var digits = (val || '').replace(/\D/g, '');
 		if (!digits) return '';
+		// 80XXXXXXXXX (11 цифр, без початкової 3) — приводимо до 0XXXXXXXXX
+		if (digits.length === 11 && digits.indexOf('80') === 0) {
+			digits = digits.substring(1);
+		}
 		if (digits.indexOf('380') === 0) {
 			digits = digits.substring(3);
 		} else if (digits.indexOf('38') === 0) {
@@ -525,4 +529,74 @@ jQuery(function ($) {
 
 	initPhoneMask();
 	$(document.body).on('updated_checkout', initPhoneMask);
+
+	// --- Помітні помилки оформлення (особливо на телефоні) ---
+	// Після відмови сервера: підсвічуємо поля з помилкою, дублюємо текст
+	// біля кнопки «Підтвердити замовлення» і прокручуємо до першої помилки.
+	function nvxFieldRow(id) {
+		var $input = $('#' + id);
+		if (!$input.length) return $();
+		return $input.closest('.form-row, p.form-row, .wd-form-field, p');
+	}
+
+	function clearCheckoutErrors() {
+		$('.nvx-place-order-errors').remove();
+		$('.nvx-field-invalid').removeClass('nvx-field-invalid woocommerce-invalid');
+	}
+
+	function showCheckoutErrors() {
+		clearCheckoutErrors();
+		var $items = $('.woocommerce-NoticeGroup-checkout .woocommerce-error li, .woocommerce-NoticeGroup-checkout [role="alert"] li, form.checkout .woocommerce-error li');
+		if (!$items.length) {
+			$items = $('.woocommerce-error li');
+		}
+		if (!$items.length) return;
+
+		var texts = [];
+		var $firstRow = $();
+		$items.each(function () {
+			var $li = $(this);
+			var text = $.trim($li.text());
+			if (text && texts.indexOf(text) === -1) {
+				texts.push(text);
+			}
+			var id = $li.attr('data-id');
+			if (id) {
+				var $row = nvxFieldRow(id);
+				if ($row.length && $row.is(':visible')) {
+					$row.addClass('nvx-field-invalid woocommerce-invalid');
+					if (!$firstRow.length) $firstRow = $row;
+				}
+			}
+		});
+
+		var $btn = $('#place_order');
+		if ($btn.length && texts.length) {
+			var $box = $('<div class="nvx-place-order-errors" role="alert"></div>');
+			var $ul = $('<ul></ul>');
+			texts.forEach(function (t) {
+				$ul.append($('<li></li>').text(t));
+			});
+			$box.append($ul);
+			$btn.before($box);
+		}
+
+		var $target = $firstRow.length ? $firstRow : $('.woocommerce-NoticeGroup-checkout, .woocommerce-error').first();
+		if ($target.length) {
+			var top = $target.offset().top - 90;
+			$('html, body').stop().animate({ scrollTop: Math.max(top, 0) }, 400);
+		}
+	}
+
+	$(document.body).on('checkout_error', function () {
+		setTimeout(showCheckoutErrors, 50);
+	});
+
+	$(document.body).on('checkout_place_order', function () {
+		clearCheckoutErrors();
+	});
+
+	$(document).on('input change', '.nvx-field-invalid input, .nvx-field-invalid select', function () {
+		$(this).closest('.nvx-field-invalid').removeClass('nvx-field-invalid woocommerce-invalid');
+	});
 });
